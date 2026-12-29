@@ -40,15 +40,27 @@ class Program:
     .listing [(logical offset, cells, text)], .loop_problems [str]"""
     def __init__(self): self.mem = {}; self.size = 0; self.labels = {}; self.listing = []; self.loop_problems = []
 
-def assemble(src, layout="pack", base=0, pad=0):
-    """base: the program-memory byte address of offset 0 (absolute branch and call targets are base + offset)"""
+def assemble(src, layout="pack", base=0, pad=0, *, encoder=None):
+    """base: the program-memory byte address of offset 0 (absolute branch and call targets are base + offset)
+
+    An optional encoder(text, pc, labels) receives one complete source line, e.g.
+    for mixed-dialect packet assembly. Its sizing pass uses provisional labels.
+    It must return one to eight logical cells of stable length on both passes.
+    """
+    if layout not in ("pack", "line") or pad < 0 or base % 16:
+        raise EncodeError("expected pack/line layout, nonnegative pad and aligned base")
+    emit = _cells_of if encoder is None else encoder
     items = parse_src(src)
     sizes = []; dummy = {v: base + 0x10 for k, v in items if k == "label"}
+    if len(dummy) != sum(k == "label" for k, v in items):
+        raise EncodeError("duplicate label")
     for kind, val in items:
         if kind != "ins": continue
         if val.lower() == ".align": sizes.append(0); continue
-        try: sizes.append(len(_cells_of(val, base + 0x10000, dummy)))
+        try: sizes.append(len(emit(val, base + 0x10000, dummy)))
         except EncodeError: sizes.append(2)
+        if not 1 <= sizes[-1] <= 8:
+            raise EncodeError("expected 1..8 cells per source line: %s" % val)
     addrs = []; line = 0; pos = 0; si = 0; labels = {}; pending = []
     for kind, val in items:
         if kind == "label": pending.append(val); continue
@@ -73,8 +85,10 @@ def assemble(src, layout="pack", base=0, pad=0):
         si += 1
         if val.lower() == ".align": continue
         a = addrs[ai]; ai += 1
-        cs = _cells_of(val, base + a, absl)
+        cs = emit(val, base + a, absl)
         if len(cs) != sizes[si - 1]: raise EncodeError("size changed between passes: %s" % val)
+        if any(not isinstance(c, int) or not 0 <= c <= 0xFFFF for c in cs):
+            raise EncodeError("cell outside 16-bit range: %s" % val)
         for k, c in enumerate(cs): log[a + 2 * k] = c
         prog.listing.append((a, cs, val))
     for o in range(0, end, 2): prog.mem[o] = NOP

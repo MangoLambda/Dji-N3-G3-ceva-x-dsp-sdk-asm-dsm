@@ -211,6 +211,7 @@ def target(tok, labels):
 
 def encode(text, pc=0, labels=None, in_packet=False):
     t = re.sub(r"\s+", " ", text.strip())
+    t = re.sub(r"\s*,\s*", ",", t)
     parallel = False
     if t.startswith("||"):
         parallel = True; t = t[2:].strip()
