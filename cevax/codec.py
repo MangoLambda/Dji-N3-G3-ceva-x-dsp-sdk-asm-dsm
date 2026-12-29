@@ -190,8 +190,10 @@ def enc_movacc(val, n, u, parallel=False):
 
 def enc_br(addr, pred="", taken=False, call=False, ds=0, parallel=False):
     """SQ.br{nt|t[,dsN]} ADDR[,?pred] / SQ.call{t[,dsN]} ADDR: absolute, any 32-bit even address"""
+    if not 0 <= addr <= M32 or addr & 1:
+        raise EncodeError("absolute target must be an even 32-bit address")
     op = (0x9B60 if call else 0x9B00 | (0x20 if taken else 0)) | (0x4000 if parallel else 0)
-    return [0xF800, (addr >> 15) & 0xFFFF, op | ((addr >> 10) & 0x1F),
+    return [0xF800 | (addr >> 31), (addr >> 15) & 0xFFFF, op | ((addr >> 10) & 0x1F),
             (((addr >> 1) & 0x1FF) << 7) | ((ds & 3) << 5) | BR_PRED[pred]]
 
 def enc_brr_ext(disp, pred="", taken=True, call=False, ds=0, parallel=False):
@@ -260,6 +262,7 @@ def encode(text, pc=0, labels=None, in_packet=False):
         if len(ds_f) > 1 or (ds_f and ds_f[0] not in DS_FLAGS): raise EncodeError("unknown branch flag: %s" % t)
         ds = DS_FLAGS[ds_f[0]] if ds_f else 0
         tgt = target(m.group(3), labels); disp = tgt - pc
+        if not 0 <= tgt <= M32: raise EncodeError("relative target outside 32-bit address space")
         pred = (m.group(4) or "").lower()
         if is_ext: return enc_brr_ext(disp, pred, taken, is_call, ds, parallel)
         if disp < 0 or disp > 0x3FE or disp & 1:
@@ -323,8 +326,8 @@ def decode(cells, i=0, pc=0):
         if c0 & 0xFFE0 == 0xF800 and op_b & 0xFFFE == 0x8DEC:
             val = ((c0 & 0x1F) << 27) | (hi << 11) | ((op_b & 1) << 10) | (((lo >> 14) & 3) << 8) | (lo & 0xFF)
             return "%sS.mov%s #0x%X,a%d" % (par, "{u}" if lo & 0x2000 else "", val & M32, (lo >> 8) & 0xF), 4
-        if c0 == 0xF800 and (op_b & 0xFFC0 == 0x9B00 or op_b & 0xFFE0 == 0x9B60):
-            addr = ((hi & 0xFFFF) << 15) | ((op_b & 0x1F) << 10) | (((lo >> 7) & 0x1FF) << 1)
+        if c0 in (0xF800, 0xF801) and (op_b & 0xFFC0 == 0x9B00 or op_b & 0xFFE0 == 0x9B60):
+            addr = ((c0 & 1) << 31) | ((hi & 0xFFFF) << 15) | ((op_b & 0x1F) << 10) | (((lo >> 7) & 0x1FF) << 1)
             ds = (lo >> 5) & 3; pred = lo & 0x1F
             fl = ",".join(x for x in ("t" if (op_b & 0xFFE0 == 0x9B60 or op_b & 0x20) else "nt", DS_NAMES[ds]) if x)
             if op_b & 0xFFE0 == 0x9B60: return "%sSQ.call{%s} 0x%X" % (par, fl, addr), 4

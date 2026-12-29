@@ -1,10 +1,18 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Run from repository root with python -m unittest discover -s tests -p test_packet_layout.py"""
 import unittest
-from cevax import assemble, encode, EncodeError
+from cevax import assemble, encode, decode, EncodeError
 
 
 class Layout(unittest.TestCase):
+    def test_absolute_targets(self):
+        for target in (0, 0x7ffffffe, 0x80000000, 0xfffffffe):
+            src = "SQ.br{t} 0x%X" % target
+            self.assertEqual(decode(encode(src)), (src, 4))
+        for target in (1, 0xffffffff, 0x100000000):
+            with self.assertRaises(EncodeError):
+                encode("SQ.call{t} 0x%X" % target)
+
     def test_disassembler_spacing(self):
         compact = "VB.vadd16{8op} vi0[0],vi1[0],vi2[0]"
         self.assertEqual(encode(compact), encode(compact.replace(",", " , ")))
